@@ -332,21 +332,30 @@ function tabMove(panel) {
     });
 }
 function openMoveDialog(item, presetType) {
-    let type = presetType || 'out';
+    // 처음엔 입고·출고 둘 다 선택 안 된 상태. 하나를 골라야 [확정]이 눌린다(잘못된 구분으로 기록되는 것 방지)
+    let type = presetType === 'in' || presetType === 'out' ? presetType : '';
+    let ok = null;
     const qty = el('input', { class: 'input num', type: 'number', inputmode: 'numeric', min: '1', max: '100', value: '1' });
     const memo = el('input', { class: 'input', maxlength: '200', placeholder: '선택 사항' });
     const seg = el('div', { class: 'seg', role: 'group', 'aria-label': '입출고 구분' });
     const summary = el('div', { class: 'secondary num' });
     const refresh = () => {
-        seg.replaceChildren(...[['in', '입고'], ['out', '출고']].map(([k, l]) => el('button', { type: 'button', class: type === k ? 'selected' : '', onclick: () => { type = k; refresh(); } }, l)));
+        seg.replaceChildren(...[['in', '입고'], ['out', '출고']].map(([k, l]) => el('button', { type: 'button', class: type === k ? 'selected' : '', 'aria-pressed': type === k ? 'true' : 'false', onclick: () => { type = k; refresh(); } }, l)));
         const n = Math.max(1, Math.floor(+qty.value) || 1);
-        const after = item.stockEA + (type === 'in' ? n : -n);
-        summary.textContent = '재고 ' + fmt(item.stockEA) + 'EA → ' + fmt(after) + 'EA (' + (type === 'in' ? '+' : '-') + fmt(n * item.literPerEA) + 'L)';
-        summary.style.color = after < 0 ? 'var(--color-danger-text)' : '';
+        if (!type) {
+            summary.textContent = '재고 ' + fmt(item.stockEA) + 'EA · 입고 또는 출고를 골라주세요';
+            summary.style.color = '';
+        } else {
+            const after = item.stockEA + (type === 'in' ? n : -n);
+            summary.textContent = '재고 ' + fmt(item.stockEA) + 'EA → ' + fmt(after) + 'EA (' + (type === 'in' ? '+' : '-') + fmt(n * item.literPerEA) + 'L)';
+            summary.style.color = after < 0 ? 'var(--color-danger-text)' : '';
+        }
+        if (ok && !S.busy) ok.disabled = !type;
     };
     qty.addEventListener('input', refresh); refresh();
     openDialog(item.name, [el('div', { class: 'muted' }, item.group + ' · ' + item.code + ' · 1EA = ' + fmt(item.literPerEA) + 'L'), seg, field('수량(EA)', qty), summary, field('메모', memo)], close => {
-        const ok = el('button', { class: 'btn primary', type: 'button', onclick: () => guarded(ok, async () => {
+        ok = el('button', { class: 'btn primary', type: 'button', disabled: !type, onclick: () => guarded(ok, async () => {
+            if (!type) throw new Error('입고 또는 출고를 골라주세요.');
             const n = Math.floor(+qty.value);
             if (!(n >= 1 && n <= 100)) throw new Error('수량은 1~100EA입니다.');
             const j = await api('move', { itemId: item.id, type, qty: n, memo: memo.value });
