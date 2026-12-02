@@ -338,7 +338,7 @@ function openMoveDialog(item, presetType) {
     const seg = el('div', { class: 'seg', role: 'group', 'aria-label': '입출고 구분' });
     const summary = el('div', { class: 'secondary num' });
     const refresh = () => {
-        seg.replaceChildren(...[['out', '출고'], ['in', '입고']].map(([k, l]) => el('button', { type: 'button', class: type === k ? 'selected' : '', onclick: () => { type = k; refresh(); } }, l)));
+        seg.replaceChildren(...[['in', '입고'], ['out', '출고']].map(([k, l]) => el('button', { type: 'button', class: type === k ? 'selected' : '', onclick: () => { type = k; refresh(); } }, l)));
         const n = Math.max(1, Math.floor(+qty.value) || 1);
         const after = item.stockEA + (type === 'in' ? n : -n);
         summary.textContent = '재고 ' + fmt(item.stockEA) + 'EA → ' + fmt(after) + 'EA (' + (type === 'in' ? '+' : '-') + fmt(n * item.literPerEA) + 'L)';
@@ -353,7 +353,7 @@ function openMoveDialog(item, presetType) {
             applySnapshot(j); close(); render();
             toast(item.name + ' ' + (type === 'in' ? '입고' : '출고') + ' ' + n + 'EA 기록됨', { action: { label: '방금 입력 취소', fn: () => undoMove(j.auditId) } });
         }) }, '확정');
-        return el('div', { class: 'dialog-actions' }, el('button', { class: 'btn', type: 'button', onclick: close }, '닫기'), ok);
+        return el('div', { class: 'dialog-actions' }, ok, el('button', { class: 'btn', type: 'button', onclick: close }, '닫기'));
     });
 }
 function undoMove(auditId) {
