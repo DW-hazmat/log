@@ -172,9 +172,15 @@ textarea.input { padding: var(--space-3); min-height: 80px; }
 .audit-meta { font-size: var(--text-xs); color: var(--color-text-tertiary); }
 .audit-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .arrow { color: var(--color-text-tertiary); }
+.status-items { margin-top: var(--space-3); border-top: 1px solid var(--color-border); }
 .qr-hint { font-size: var(--text-xs); color: var(--color-text-tertiary); }
 
 @media (min-width: 768px) { .app-shell { padding: 0 var(--space-6); } .panel { padding: var(--space-5); } }
+/* 화면 폭 설정(js가 html에 클래스 부여, 기본은 보통 960px) */
+:root.width-narrow { --layout-max: 480px; }
+:root.width-wide { --layout-max: none; }
+:root.width-wide .panel { grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); }
+:root.width-wide .panel > :not(.card), :root.width-wide .panel > .full { grid-column: 1 / -1; }
 /* 손가락으로 쓰는 기기에서는 작은 버튼도 터치 높이 44px */
 @media (pointer: coarse) { .btn.sm, .btn.ghost, .toast button { min-height: var(--touch); } }
 

@@ -87,29 +87,43 @@ function field(label, input) { return el('div', { class: 'field' }, el('label', 
 
 // ===== 세션 / 테마 =====
 function loadSession() { try { const s = JSON.parse(localStorage.getItem(SESSION_KEY)); return s && s.employeeId && s.token ? s : null; } catch (e) { return null; } }
-function clearSession() { S.session = null; S.user = null; localStorage.removeItem(SESSION_KEY); }
+function clearSession() { S.session = null; S.user = null; S.items = []; S.groups = []; S.publicLoaded = false; S.tab = 'status'; localStorage.removeItem(SESSION_KEY); }
 function applyTheme(dark) { document.documentElement.classList.toggle('dark-mode', dark); localStorage.setItem('hz_theme', dark ? 'dark' : 'light'); }
 (function initTheme() {
     const t = localStorage.getItem('hz_theme');
     applyTheme(t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches);
 })();
 
-// ===== 화면 크기 (앱 안 확대). 기기별로 localStorage hz_zoom에 저장, 없거나 이상한 값이면 보통(1) =====
+// ===== 화면 설정: 크기(앱 안 확대)와 폭. 기기별로 localStorage hz_zoom·hz_width에 저장, 없거나 이상한 값이면 보통 =====
 const ZOOM_LEVELS = [['0.9', '작게'], ['1', '보통'], ['1.15', '크게'], ['1.3', '아주 크게']];
+const WIDTH_LEVELS = [['narrow', '좁게'], ['normal', '보통'], ['wide', '넓게']];
 function currentZoom() { const z = localStorage.getItem('hz_zoom'); return ZOOM_LEVELS.some(([v]) => v === z) ? z : '1'; }
 function applyZoom(z) { document.documentElement.style.setProperty('--zoom', z); localStorage.setItem('hz_zoom', z); }
-applyZoom(currentZoom());
-function openZoomDialog() {
-    const seg = el('div', { class: 'seg', role: 'group', 'aria-label': '화면 크기' });
-    const draw = () => seg.replaceChildren(...ZOOM_LEVELS.map(([v, l]) =>
-        el('button', { type: 'button', class: currentZoom() === v ? 'selected' : '', 'aria-pressed': currentZoom() === v ? 'true' : 'false', onclick: () => { applyZoom(v); draw(); } }, l)));
-    draw();
-    openDialog('화면 크기', [el('div', { class: 'secondary' }, '글자와 버튼 크기를 고릅니다. 이 기기에만 저장됩니다.'), seg], close =>
-        el('div', { class: 'dialog-actions one' }, el('button', { class: 'btn primary', type: 'button', onclick: close }, '확인')));
+function currentWidth() { const w = localStorage.getItem('hz_width'); return WIDTH_LEVELS.some(([v]) => v === w) ? w : 'normal'; }
+function applyWidth(w) {
+    const root = document.documentElement;
+    root.classList.toggle('width-narrow', w === 'narrow'); root.classList.toggle('width-wide', w === 'wide');
+    localStorage.setItem('hz_width', w);
+}
+applyZoom(currentZoom()); applyWidth(currentWidth());
+function openViewDialog() {
+    const segOf = (label, levels, get, set) => {
+        const seg = el('div', { class: 'seg', role: 'group', 'aria-label': label });
+        const draw = () => seg.replaceChildren(...levels.map(([v, l]) =>
+            el('button', { type: 'button', class: get() === v ? 'selected' : '', 'aria-pressed': get() === v ? 'true' : 'false', onclick: () => { set(v); draw(); } }, l)));
+        draw();
+        return field(label, seg);
+    };
+    openDialog('화면 설정', [
+        segOf('크기 (글자·버튼)', ZOOM_LEVELS, currentZoom, applyZoom),
+        segOf('폭', WIDTH_LEVELS, currentWidth, applyWidth),
+        el('div', { class: 'muted' }, '폭은 태블릿·PC처럼 넓은 화면에서 차이가 납니다. 넓게는 화면을 꽉 채우고 카드를 여러 줄로 나란히 보여줍니다. 이 기기에만 저장됩니다.')
+    ], close => el('div', { class: 'dialog-actions one' }, el('button', { class: 'btn primary', type: 'button', onclick: close }, '확인')));
 }
 
 // ===== 로그인 / 가입 =====
 function renderAuth(mode) {
+    S.view = 'auth';
     const signup = mode === 'signup';
     const id = el('input', { class: 'input', inputmode: 'numeric', maxlength: '7', autocomplete: 'username', placeholder: '숫자 7자리' });
     const name = el('input', { class: 'input', maxlength: '20', autocomplete: 'name' });
@@ -144,15 +158,45 @@ function renderAuth(mode) {
         field('사번', id), signup && field('이름', name), field('비밀번호', pw), signup && field('비밀번호 확인', pw2),
         err, submit,
         el('button', { class: 'btn ghost', type: 'button', onclick: () => renderAuth(signup ? 'login' : 'signup') }, signup ? '로그인으로 돌아가기' : '처음이신가요? 가입 요청'),
-        el('button', { class: 'btn ghost', type: 'button', onclick: openZoomDialog }, '화면 크기')
+        el('button', { class: 'btn ghost', type: 'button', onclick: () => { S.publicLoaded = false; renderPublic(); } }, '로그인 없이 현황 보기'),
+        el('button', { class: 'btn ghost', type: 'button', onclick: openViewDialog }, '화면 설정')
     );
     document.getElementById('app').replaceChildren(el('div', { class: 'auth-wrap' }, form));
     id.focus();
 }
 
 // ===== 기본 틀 =====
+// 로그인 전: 현황(그룹 합계·품목별 재고)만 보이고, 보기 설정(화면 모드·화면 설정)과 [로그인]만 누를 수 있다
+function renderPublic() {
+    S.view = 'public';
+    const panel = el('main', { class: 'panel' });
+    const pending = sessionStorage.getItem('hz_item');
+    if (pending) panel.append(el('div', { class: 'card full row wrap' },
+        el('div', { class: 'grow secondary' }, 'QR 품목(' + pending + ')을 입출고하려면 로그인하세요.'),
+        el('button', { class: 'btn primary sm', type: 'button', onclick: () => renderAuth('login') }, '로그인')));
+    if (S.publicLoaded) tabStatus(panel);
+    else panel.append(el('div', { class: 'empty full' }, S.publicError || '불러오는 중…'));
+    document.getElementById('app').replaceChildren(el('div', { class: 'app-shell' },
+        el('header', { class: 'topbar' },
+            el('div', null, el('h1', null, '위험물 보관소'), el('div', { class: 'who' }, '로그인 전 · 현황만 볼 수 있습니다')),
+            el('div', { class: 'topbar-actions' },
+                el('button', { class: 'btn ghost', type: 'button', onclick: () => { applyTheme(!document.documentElement.classList.contains('dark-mode')); } }, '화면 모드'),
+                el('button', { class: 'btn ghost', type: 'button', onclick: openViewDialog }, '화면 설정'),
+                el('button', { class: 'btn sm primary', type: 'button', onclick: () => renderAuth('login') }, '로그인'))),
+        el('nav', { class: 'tabs', role: 'tablist' }, el('button', { class: 'tab active', role: 'tab', 'aria-selected': 'true' }, '현황')),
+        panel));
+    if (!S.publicLoaded && !S.publicLoading) loadPublic();
+}
+async function loadPublic() {
+    S.publicLoading = true; S.publicError = '';
+    try { applySnapshot(await api('publicStatus')); S.publicLoaded = true; }
+    catch (e) { S.publicError = e.message; }
+    finally { S.publicLoading = false; }
+    if (S.view === 'public') renderPublic();  // 그 사이 로그인 화면으로 갔으면 건드리지 않는다
+}
 function render() {
-    if (!S.session || !S.user) { renderAuth('login'); return; }
+    if (!S.session || !S.user) { renderPublic(); return; }
+    S.view = 'app';
     const tabs = [['status', '현황'], ['move', '입출고'], ['audit', '기록']];
     if (isAdmin()) tabs.push(['items', '품목 관리'], ['users', '사용자']);
     const tabBar = el('nav', { class: 'tabs', role: 'tablist' }, tabs.map(([k, label]) =>
@@ -164,7 +208,7 @@ function render() {
             el('div', null, el('h1', null, '위험물 보관소'), el('div', { class: 'who' }, S.user.name + ' · ' + ROLE_LABEL[S.user.role])),
             el('div', { class: 'topbar-actions' },
                 el('button', { class: 'btn ghost', type: 'button', onclick: () => { applyTheme(!document.documentElement.classList.contains('dark-mode')); } }, '화면 모드'),
-                el('button', { class: 'btn ghost', type: 'button', onclick: openZoomDialog }, '화면 크기'),
+                el('button', { class: 'btn ghost', type: 'button', onclick: openViewDialog }, '화면 설정'),
                 el('button', { class: 'btn ghost', type: 'button', onclick: openMyMenu }, '내 정보'))),
         tabBar, panel));
 }
@@ -186,10 +230,16 @@ function openMyMenu() {
 }
 
 // ===== 현황 =====
+function itemStockList(items) {
+    if (!items.length) return null;
+    return el('div', { class: 'list status-items' }, items.map(it => el('div', { class: 'list-item' },
+        el('div', { class: 'grow' }, el('div', null, it.name), el('div', { class: 'muted num' }, it.code)),
+        el('div', { class: 'num right' }, el('div', { class: 'strong' }, fmt(it.stockEA) + 'EA'), el('div', { class: 'muted' }, fmt(it.stockEA * it.literPerEA) + 'L')))));
+}
 function meterClass(p) { return p > 100 ? 'over' : p >= 90 ? 'warn' : ''; }
 function tabStatus(panel) {
     const pct = S.maxMultiple ? S.totalMultiple / S.maxMultiple * 100 : 0;
-    panel.append(el('section', { class: 'card' },
+    panel.append(el('section', { class: 'card full' },
         el('div', { class: 'card-head' }, el('h2', null, '전체 지정배수'), el('span', { class: 'muted' }, '허가 상한 ' + S.maxMultiple + '배')),
         el('div', { class: 'big-number' }, S.totalMultiple.toFixed(2) + '배'),
         el('div', { class: 'meter ' + meterClass(pct) }, el('span')),
@@ -201,7 +251,8 @@ function tabStatus(panel) {
             el('div', { class: 'card-head' }, el('h2', null, g.name), el('span', { class: 'muted' }, g.kind)),
             el('div', { class: 'row wrap' }, el('span', { class: 'big-number' }, fmt(g.stockL) + 'L'), el('span', { class: 'muted' }, '/ 허가 ' + fmt(g.permitL) + 'L')),
             el('div', { class: 'meter ' + meterClass(p) }, el('span')),
-            el('div', { class: 'secondary' }, p.toFixed(1) + '% · 지정배수 ' + g.multiple.toFixed(2) + ' / ' + g.permitMultiple.toFixed(2) + '배'));
+            el('div', { class: 'secondary' }, p.toFixed(1) + '% · 지정배수 ' + g.multiple.toFixed(2) + ' / ' + g.permitMultiple.toFixed(2) + '배'),
+            itemStockList(S.items.filter(i => i.active && i.group === g.name)));
         card.querySelector('.meter > span').style.width = Math.min(100, p) + '%';
         panel.append(card);
     });
@@ -209,7 +260,7 @@ function tabStatus(panel) {
 
 // ===== 입출고 (모바일 핵심 화면) =====
 function tabMove(panel) {
-    if (!canMove()) panel.append(el('div', { class: 'card secondary' }, '열람자는 입출고를 입력할 수 없습니다. 입력이 필요하면 책임자에게 권한을 요청하세요.'));
+    if (!canMove()) panel.append(el('div', { class: 'card full secondary' }, '열람자는 입출고를 입력할 수 없습니다. 입력이 필요하면 책임자에게 권한을 요청하세요.'));
     const active = S.items.filter(i => i.active);
     if (!active.length) panel.append(el('div', { class: 'empty' }, '등록된 품목이 없습니다. 책임자가 "품목 관리"에서 품목을 추가해주세요.'));
     S.groups.forEach(g => {
@@ -256,7 +307,7 @@ async function tabAudit(panel) {
     const sel = el('select', { class: 'input', 'aria-label': '품목 필터', onchange: () => { S.auditItem = sel.value; render(); } },
         el('option', { value: '' }, '전체 품목'), S.items.map(i => el('option', { value: i.id, selected: S.auditItem === i.id }, i.name)));
     const box = el('div', { class: 'list' }, el('div', { class: 'empty' }, '불러오는 중…'));
-    panel.append(el('section', { class: 'card' }, el('div', { class: 'card-head' }, el('h2', null, '입출고·변경 기록'), el('span', { class: 'muted' }, '최근 100건')), sel, box));
+    panel.append(el('section', { class: 'card full' }, el('div', { class: 'card-head' }, el('h2', null, '입출고·변경 기록'), el('span', { class: 'muted' }, '최근 100건')), sel, box));
     try {
         const j = await api('auditList', { itemId: S.auditItem, limit: 100 });
         if (!j.rows.length) { box.replaceChildren(el('div', { class: 'empty' }, '기록이 없습니다.')); return; }
@@ -345,7 +396,7 @@ function openGroupDialog(g) {
 
 // ===== 사용자 관리 (책임자) =====
 async function tabUsers(panel) {
-    const box = el('div', { class: 'card' }, el('div', { class: 'empty' }, '불러오는 중…'));
+    const box = el('div', { class: 'card full' }, el('div', { class: 'empty' }, '불러오는 중…'));
     panel.append(box);
     try {
         const j = await api('adminUsers');
@@ -398,5 +449,5 @@ async function boot() {
     consumeQrItem();
     S.session = loadSession();
     if (S.session) { document.getElementById('app').replaceChildren(el('div', { class: 'empty' }, '불러오는 중…')); boot(); }
-    else renderAuth('login');
+    else renderPublic();
 })();

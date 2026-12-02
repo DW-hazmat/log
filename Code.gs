@@ -260,8 +260,28 @@ function snapshot() {
   };
 }
 
+// ===== 로그인 없이 보는 현황(QR 첫 화면) =====
+// 그룹 합계 + 사용 중 품목의 코드·품명·재고만 보낸다. 내부 id·감사 기록·사람 정보는 보내지 않는다.
+// 누구나 부를 수 있으므로 20초 캐시로 시트 읽기를 줄이고, 기록이 남을 때마다(writeAudit) 캐시를 비운다
+const PUBLIC_CACHE_KEY = "publicStatus";
+function handlePublicStatus() {
+  const cache = CacheService.getScriptCache(), hit = cache.get(PUBLIC_CACHE_KEY);
+  if (hit) return ContentService.createTextOutput(hit).setMimeType(ContentService.MimeType.JSON);
+  const s = snapshot();
+  const out = {
+    status: "success", groups: s.groups, totalMultiple: s.totalMultiple, maxMultiple: s.maxMultiple,
+    items: s.items.filter(function (it) { return it.active; }).map(function (it) {
+      return { code: it.code, name: it.name, group: it.group, literPerEA: it.literPerEA, stockEA: it.stockEA, active: true };
+    })
+  };
+  const json = JSON.stringify(out);
+  try { cache.put(PUBLIC_CACHE_KEY, json, 20); } catch (e) { /* 캐시 실패는 무시 */ }
+  return ContentService.createTextOutput(json).setMimeType(ContentService.MimeType.JSON);
+}
+
 // ===== 감사 기록: 추가만 하고 수정·삭제하지 않는다 =====
 function writeAudit(user, action, item, qtyEA, litersPerEA, before, after, memo, refId) {
+  try { CacheService.getScriptCache().remove(PUBLIC_CACHE_KEY); } catch (e) { /* 무시 */ }
   const id = newId();
   appendRow(getSheet(SHEET_AUDIT), [
     id, nowStr(), user.employeeId, user.name, action,
@@ -474,6 +494,7 @@ function doPost(e) {
       case "login": return handleLogin(data);
       case "logout": return handleLogout(data);
       case "changePassword": return handleChangePassword(data);
+      case "publicStatus": return handlePublicStatus();
       case "load": { const a = authenticate(data); if (a.error) return a.error; const s = snapshot(); s.user = a.user; return ok(s); }
       case "move": return handleMove(data);
       case "undo": return handleUndo(data);
