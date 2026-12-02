@@ -159,8 +159,7 @@ function renderAuth(mode) {
         field('사번', id), signup && field('이름', name), field('비밀번호', pw), signup && field('비밀번호 확인', pw2),
         err, submit,
         el('button', { class: 'btn soft', type: 'button', onclick: () => renderAuth(signup ? 'login' : 'signup') }, signup ? '로그인으로 돌아가기' : '처음이신가요? 가입 요청'),
-        el('button', { class: 'btn ghost', type: 'button', onclick: () => { S.publicLoaded = false; renderPublic(); } }, '로그인 없이 현황 보기'),
-        el('button', { class: 'btn ghost', type: 'button', onclick: openViewDialog }, '화면 설정')
+        el('button', { class: 'btn ghost', type: 'button', onclick: () => { S.publicLoaded = false; renderPublic(); } }, '로그인 없이 현황 보기')
     );
     document.getElementById('app').replaceChildren(el('div', { class: 'auth-wrap' }, form));
     id.focus();
