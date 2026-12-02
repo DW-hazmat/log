@@ -71,7 +71,8 @@ function toast(msg, opts) {
 function openDialog(title, bodyNodes, buildActions) {
     const close = () => overlay.remove();
     const dialog = el('div', { class: 'dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, el('h2', null, title), ...[].concat(bodyNodes));
-    const overlay = el('div', { class: 'overlay', onclick: e => { if (e.target === overlay) close(); } }, dialog);
+    // 바깥(어두운 배경)을 누르거나 드래그해도 닫히지 않는다. 닫기·확인 버튼으로만 닫는다
+    const overlay = el('div', { class: 'overlay' }, dialog);
     dialog.append(buildActions(close));
     document.body.append(overlay);
     const first = dialog.querySelector('input,select,textarea,button.primary'); if (first) first.focus();
@@ -225,7 +226,7 @@ function openMyMenu() {
             toast('비밀번호를 바꿨습니다.'); close();
         }) }, '비밀번호 변경');
         const out = el('button', { class: 'btn danger', type: 'button', onclick: async () => { try { await api('logout'); } catch (e) { /* 이미 만료 */ } clearSession(); close(); render(); } }, '로그아웃');
-        return el('div', { class: 'dialog-actions' }, save, out);
+        return el('div', { class: 'stack' }, el('div', { class: 'dialog-actions' }, save, out), el('button', { class: 'btn', type: 'button', onclick: close }, '닫기'));
     });
 }
 
@@ -329,7 +330,7 @@ async function tabAudit(panel) {
 function tabItems(panel) {
     panel.append(el('div', { class: 'row' }, el('button', { class: 'btn primary', type: 'button', onclick: openItemDialog }, '품목 추가')));
     S.groups.forEach(g => {
-        const items = S.items.filter(i => i.group === g.name);
+        const items = S.items.filter(i => i.group === g.name && i.active);  // 제거된 품목은 목록에서 숨김(시트·기록에는 남음)
         panel.append(el('section', { class: 'card' },
             el('div', { class: 'card-head' }, el('h2', null, g.name), el('button', { class: 'btn ghost sm', type: 'button', onclick: () => openGroupDialog(g) }, '허가량 수정')),
             el('div', { class: 'muted num' }, '지정수량 ' + fmt(g.unitL) + 'L · 허가 ' + fmt(g.permitL) + 'L · ' + g.kind),
