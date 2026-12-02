@@ -9,11 +9,12 @@ const TZ = "Asia/Seoul";
 const EMPLOYEE_ID_PATTERN = /^\d{7}$/;        // 사번: 숫자 7자리
 const LOGIN_MAX_FAILS = 5;                    // 이 횟수만큼 틀리면 잠금
 const LOGIN_LOCK_MINUTES = 15;
-const SESSION_DAYS = 30;                      // 로그인 유지 기간(기기별 토큰)
+const SESSION_DAYS = 3;                       // 로그인 유지 기간(기기별 토큰)
 const MAX_TOTAL_MULTIPLE = 49.88;             // 허가받은 지정수량 배수 상한
 const UNDO_MINUTES = 10;                      // 본인이 방금 입력을 취소할 수 있는 시간
 const MAX_QTY_PER_ACTION = 100;               // 한 번에 입출고할 수 있는 최대 EA
 const ROLES = ["admin", "operator", "viewer"]; // 책임자 / 취급자 / 열람자
+const USER_COLS = 10;                         // Users 열 수(소속·거절사유는 나중에 오른쪽에 추가된 열)
 
 const SHEET_USERS = "Users";
 const SHEET_SESSIONS = "Sessions";
@@ -22,14 +23,14 @@ const SHEET_GROUPS = "Groups";
 const SHEET_AUDIT = "Audit";
 
 const HEADERS = {
-  Users: ["사번", "비밀번호해시", "이름", "권한", "상태", "가입일", "실패횟수", "잠금시각"],
+  Users: ["사번", "비밀번호해시", "이름", "권한", "상태", "가입일", "실패횟수", "잠금시각", "소속", "거절사유"],
   Sessions: ["토큰해시", "사번", "만료"],
   Items: ["id", "품목코드", "품명", "그룹", "1EA당 L", "재고 EA", "사용", "등록자", "등록일"],
   Groups: ["그룹", "유별", "지정수량(L)", "보관허가량(L)"],
   Audit: ["id", "일시", "사번", "이름", "동작", "품목id", "품명", "수량EA", "수량L", "이전재고EA", "이후재고EA", "메모", "참조id"]
 };
 // 문자열로 고정할 열(1부터). 사번 앞자리 0 보존 + "=…"로 시작하는 입력이 수식으로 실행되는 것을 막는다
-const TEXT_COLS = { Users: [1, 3, 4, 5], Sessions: [1, 2], Items: [1, 2, 3, 4, 8], Groups: [1, 2], Audit: [1, 3, 4, 5, 6, 7, 12, 13] };
+const TEXT_COLS = { Users: [1, 3, 4, 5, 9, 10], Sessions: [1, 2], Items: [1, 2, 3, 4, 8], Groups: [1, 2], Audit: [1, 3, 4, 5, 6, 7, 12, 13] };
 
 // ===== 최초 1회 실행: 시트 4개 + 기본 그룹을 만든다(앱스 스크립트 편집기에서 setup 선택 후 실행) =====
 function setup() {
@@ -145,6 +146,13 @@ function findRow(sh, col, value, cols) {
   for (let i = 0; i < rows.length; i++) if (String(rows[i][col]).trim() === value) return { row: i + 2, values: rows[i] };
   return null;
 }
+// 예전에 만든 Users 시트에는 소속·거절사유 열 머리글이 없으므로, 쓰기 전에 채우고 글자 형식으로 고정한다
+function ensureUserExtraCols(sh) {
+  const h = sh.getRange(1, 9, 1, 2).getValues()[0];
+  if (String(h[0]) === "소속" && String(h[1]) === "거절사유") return;
+  sh.getRange(1, 9, sh.getMaxRows(), 2).setNumberFormat("@");
+  sh.getRange(1, 9, 1, 2).setValues([["소속", "거절사유"]]).setFontWeight("bold").setBackground("#3B4998").setFontColor("#FFFFFF");
+}
 function userFromRow(r) { return { employeeId: String(r[0]), name: String(r[2]), role: String(r[3]), status: String(r[4]) }; }
 
 // 모든 요청(로그인·가입 제외)은 사번 + 로그인 토큰을 받아 여기서 확인한다
@@ -154,7 +162,7 @@ function authenticate(data) {
   const th = sha256Hex(token), now = Date.now();
   const ses = readRows(getSheet(SHEET_SESSIONS), 3).filter(function (r) { return String(r[0]) === th && String(r[1]) === id && Number(r[2]) > now; });
   if (!ses.length) return { error: fail("로그인이 만료되었습니다. 다시 로그인해주세요.", "auth") };
-  const u = findRow(getSheet(SHEET_USERS), 0, id, 8);
+  const u = findRow(getSheet(SHEET_USERS), 0, id, USER_COLS);
   if (!u || String(u.values[4]) !== "active") return { error: fail("사용할 수 없는 계정입니다.", "auth") };
   return { user: userFromRow(u.values), row: u.row };
 }
@@ -163,15 +171,24 @@ function needRole(auth, roles) {
 }
 
 function handleSignup(data) {
-  const id = normId(data.employeeId), name = cleanText(data.name, 20);
+  const id = normId(data.employeeId), name = cleanText(data.name, 20), team = cleanText(data.team, 30);
   if (!EMPLOYEE_ID_PATTERN.test(id)) return fail("사번은 숫자 7자리입니다.");
   if (!name) return fail("이름을 입력해주세요.");
+  if (!team) return fail("소속팀을 입력해주세요.");
   if (!validHash(data.passwordHash)) return fail("비밀번호를 입력해주세요.");
   return withLock(function () {
     const sh = getSheet(SHEET_USERS);
-    if (findRow(sh, 0, id, 8)) return fail("이미 가입된 사번입니다.");
+    ensureUserExtraCols(sh);
     // 가입은 항상 '열람자 + 승인 대기'. 책임자가 승인하며 권한을 정한다
-    appendRow(sh, [id, wrapPassword(data.passwordHash), name, "viewer", "pending", nowStr(), 0, ""]);
+    const row = [id, wrapPassword(data.passwordHash), name, "viewer", "pending", nowStr(), 0, "", team, ""];
+    const u = findRow(sh, 0, id, USER_COLS);
+    if (u) {
+      // 거절된 사번은 내용을 고쳐 다시 요청할 수 있다(같은 행을 새 요청으로 덮어쓰고 거절 사유는 지운다)
+      if (String(u.values[4]) !== "rejected") return fail("이미 가입된 사번입니다.");
+      sh.getRange(u.row, 1, 1, row.length).setValues([row]);
+      return ok({ reapplied: true });
+    }
+    appendRow(sh, row);
     return ok({});
   });
 }
@@ -181,7 +198,7 @@ function handleLogin(data) {
   if (!EMPLOYEE_ID_PATTERN.test(id) || !validHash(data.passwordHash)) return fail(genericMsg);
   return withLock(function () {
     const sh = getSheet(SHEET_USERS);
-    const u = findRow(sh, 0, id, 8);
+    const u = findRow(sh, 0, id, USER_COLS);
     if (!u) return fail(genericMsg);
     const v = u.values, lockedAt = Number(v[7]) || 0;
     if (lockedAt && Date.now() - lockedAt < LOGIN_LOCK_MINUTES * 60000) {
@@ -193,6 +210,10 @@ function handleLogin(data) {
       return fail(genericMsg + (fails >= LOGIN_MAX_FAILS ? " 계정이 " + LOGIN_LOCK_MINUTES + "분간 잠깁니다." : ""));
     }
     if (String(v[4]) === "pending") return fail("책임자의 가입 승인을 기다리는 중입니다.");
+    if (String(v[4]) === "rejected") {
+      const reason = String(v[9] || "").trim();
+      return fail("가입 요청이 거절되었습니다." + (reason ? "\n사유: " + reason : "") + "\n내용을 고쳐 다시 가입 요청할 수 있습니다.");
+    }
     if (String(v[4]) !== "active") return fail("사용이 중지된 계정입니다. 책임자에게 문의하세요.");
     sh.getRange(u.row, 7, 1, 2).setValues([[0, ""]]);
     const token = Utilities.getUuid() + Utilities.getUuid();
@@ -221,7 +242,7 @@ function handleChangePassword(data) {
   return withLock(function () {
     const a = authenticate(data); if (a.error) return a.error;
     if (!validHash(data.newPasswordHash) || !validHash(data.oldPasswordHash)) return fail("비밀번호를 입력해주세요.");
-    const sh = getSheet(SHEET_USERS), u = findRow(sh, 0, a.user.employeeId, 8);
+    const sh = getSheet(SHEET_USERS), u = findRow(sh, 0, a.user.employeeId, USER_COLS);
     if (!passwordMatches(u.values[1], data.oldPasswordHash)) return fail("현재 비밀번호가 올바르지 않습니다.");
     sh.getRange(u.row, 2).setValue(wrapPassword(data.newPasswordHash));
     return ok({});
@@ -446,13 +467,15 @@ function handleGroupEdit(data) {
 function handleAdminUsers(data) {
   const a = authenticate(data); if (a.error) return a.error;
   const denied = needRole(a, ["admin"]); if (denied) return denied;
-  return ok({ users: readRows(getSheet(SHEET_USERS), 8).map(function (r) { const u = userFromRow(r); u.joinedAt = String(r[5]); return u; }) });
+  return ok({ users: readRows(getSheet(SHEET_USERS), USER_COLS).map(function (r) {
+    const u = userFromRow(r); u.joinedAt = String(r[5]); u.team = String(r[8] || ""); u.rejectReason = String(r[9] || ""); return u;
+  }) });
 }
 function handleAdminUserSet(data) {
   return withLock(function () {
     const a = authenticate(data); if (a.error) return a.error;
     const denied = needRole(a, ["admin"]); if (denied) return denied;
-    const id = normId(data.targetId), sh = getSheet(SHEET_USERS), u = findRow(sh, 0, id, 8);
+    const id = normId(data.targetId), sh = getSheet(SHEET_USERS), u = findRow(sh, 0, id, USER_COLS);
     if (!u) return fail("사용자를 찾을 수 없습니다.");
     if (id === a.user.employeeId && data.op !== "resetPassword") return fail("본인 계정은 직접 바꿀 수 없습니다. 다른 책임자에게 요청하세요.");
     const target = { id: id, name: String(u.values[2]) };
@@ -462,11 +485,21 @@ function handleAdminUserSet(data) {
       if (ROLES.indexOf(role) === -1) return fail("권한을 선택해주세요.");
       sh.getRange(u.row, 4, 1, 2).setValues([[role, "active"]]);
       writeAudit(a.user, "user_approve", target, null, 0, null, null, id + " " + target.name + " → " + role, "");
+    } else if (data.op === "reject") {
+      if (String(u.values[4]) !== "pending") return fail("승인 대기 중인 계정이 아닙니다.");
+      const reason = cleanText(data.reason, 200);
+      if (!reason) return fail("거절 사유를 입력해주세요.");
+      ensureUserExtraCols(sh);
+      sh.getRange(u.row, 5).setValue("rejected");
+      sh.getRange(u.row, 10).setValue(reason);
+      writeAudit(a.user, "user_reject", target, null, 0, null, null, id + " " + target.name + ": " + reason, "");
     } else if (data.op === "setRole") {
       if (ROLES.indexOf(role) === -1) return fail("권한을 선택해주세요.");
       sh.getRange(u.row, 4).setValue(role);
       writeAudit(a.user, "user_role", target, null, 0, null, null, id + " " + target.name + ": " + u.values[3] + " → " + role, "");
     } else if (data.op === "disable" || data.op === "enable") {
+      if (data.op === "enable" && String(u.values[4]) !== "disabled") return fail("사용 중지된 계정만 다시 사용하게 할 수 있습니다.");
+      if (data.op === "disable" && String(u.values[4]) !== "active") return fail("사용 중인 계정만 사용 중지할 수 있습니다.");
       sh.getRange(u.row, 5).setValue(data.op === "disable" ? "disabled" : "active");
       if (data.op === "disable") deleteSessions(getSheet(SHEET_SESSIONS), function (r) { return String(r[1]) === id; });
       writeAudit(a.user, data.op === "disable" ? "user_disable" : "user_enable", target, null, 0, null, null, id + " " + target.name, "");

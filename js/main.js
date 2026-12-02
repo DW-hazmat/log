@@ -3,12 +3,12 @@
 const API_URL = 'https://script.google.com/macros/s/AKfycbzf3dQMvBYOWdUy3tZJD9Evnd2q24M4JqfRYeNUoVGLB3uC32mu4m4Pb9zQpRbigy2m/exec';
 
 const ROLE_LABEL = { admin: '책임자', operator: '취급자', viewer: '열람자' };
-const STATUS_LABEL = { pending: '승인 대기', active: '사용 중', disabled: '사용 중지' };
+const STATUS_LABEL = { pending: '승인 대기', active: '사용 중', disabled: '사용 중지', rejected: '가입 거절' };
 const ACTION_LABEL = {
     in: '입고', out: '출고', adjust: '재고 조정', undo: '입력 취소',
     item_add: '품목 추가', item_edit: '품목 수정', item_remove: '품목 제거', item_restore: '품목 복원',
     group_edit: '허가량 수정', user_approve: '가입 승인', user_role: '권한 변경',
-    user_disable: '사용 중지', user_enable: '사용 재개', pw_reset: '비밀번호 초기화'
+    user_disable: '사용 중지', user_enable: '사용 재개', pw_reset: '비밀번호 초기화', user_reject: '가입 거절'
 };
 const SESSION_KEY = 'hz_session';
 
@@ -123,46 +123,84 @@ function openViewDialog() {
 }
 
 // ===== 로그인 / 가입 =====
-function renderAuth(mode) {
+const PW_MIN = 8;   // 새로 정하는 비밀번호 최소 길이(가입·변경·초기화). 예전 6~7자 비밀번호로도 로그인은 된다
+// 비밀번호 칸 + 오른쪽 안 [보기] 버튼 + Caps Lock 경고
+function passwordField(label, input) {
+    const toggle = el('button', { class: 'pw-toggle', type: 'button', 'aria-label': '비밀번호 보기', 'aria-pressed': 'false', onclick: () => {
+        const show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        toggle.textContent = show ? '숨기기' : '보기';
+        toggle.setAttribute('aria-label', show ? '비밀번호 숨기기' : '비밀번호 보기');
+        toggle.setAttribute('aria-pressed', String(show));
+    } }, '보기');
+    const caps = el('div', { class: 'caps-warning', hidden: true }, 'Caps Lock이 켜져 있습니다');
+    const checkCaps = e => { if (typeof e.getModifierState === 'function') caps.hidden = !e.getModifierState('CapsLock'); };
+    input.addEventListener('keydown', checkCaps); input.addEventListener('keyup', checkCaps);
+    input.addEventListener('blur', () => { caps.hidden = true; });
+    return el('div', { class: 'field' }, el('label', null, label), el('div', { class: 'pw-field' }, input, toggle), caps);
+}
+// opts: { info: 초록 안내 문구, employeeId: 미리 채울 사번 }
+function renderAuth(mode, opts) {
     S.view = 'auth';
+    opts = opts || {};
     const signup = mode === 'signup';
-    const id = el('input', { class: 'input', inputmode: 'numeric', maxlength: '7', autocomplete: 'username', placeholder: '숫자 7자리' });
-    const name = el('input', { class: 'input', maxlength: '20', autocomplete: 'name' });
-    const pw = el('input', { class: 'input', type: 'password', autocomplete: signup ? 'new-password' : 'current-password' });
-    const pw2 = el('input', { class: 'input', type: 'password', autocomplete: 'new-password' });
-    const err = el('div', { class: 'error-text', role: 'alert' });
-    const submit = el('button', { class: 'btn primary', type: 'submit' }, signup ? '가입 요청' : '로그인');
-    const form = el('form', { class: 'auth-card', onsubmit: e => {
-        e.preventDefault(); err.textContent = '';
-        guarded(submit, async () => {
-            const eid = id.value.trim();
-            if (!/^\d{7}$/.test(eid)) { err.textContent = '사번은 숫자 7자리입니다.'; return; }
-            if (!pw.value) { err.textContent = '비밀번호를 입력해주세요.'; return; }
+    const id = el('input', { class: 'input', inputmode: 'numeric', maxlength: '7', autocomplete: 'username', placeholder: '숫자 7자리', enterkeyhint: 'next', value: opts.employeeId || '' });
+    const name = el('input', { class: 'input', maxlength: '20', autocomplete: 'name', placeholder: '이름 입력', enterkeyhint: 'next' });
+    const team = el('input', { class: 'input', maxlength: '30', autocomplete: 'organization', placeholder: '예: 향남공무팀', enterkeyhint: 'next' });
+    const pw = el('input', { class: 'input', type: 'password', autocomplete: signup ? 'new-password' : 'current-password', placeholder: signup ? PW_MIN + '자 이상' : '비밀번호 입력', enterkeyhint: signup ? 'next' : 'go' });
+    const pw2 = el('input', { class: 'input', type: 'password', autocomplete: 'new-password', placeholder: '한 번 더 입력', enterkeyhint: 'go' });
+    const msg = el('div', { class: 'form-msg', role: 'alert' });
+    const showMsg = (text, kind) => { msg.textContent = text || ''; msg.className = 'form-msg' + (text ? ' ' + (kind || 'error') : ''); };
+    if (opts.info) showMsg(opts.info, 'info');
+    const label = signup ? '가입 요청' : '로그인';
+    const submit = el('button', { class: 'btn primary', type: 'submit' }, label);
+    // 사번은 숫자만 7자리까지, Enter(휴대폰 '다음')는 다음 칸으로
+    id.addEventListener('input', () => { const v = id.value.replace(/[^0-9]/g, '').slice(0, 7); if (v !== id.value) id.value = v; });
+    const order = signup ? [id, name, team, pw, pw2] : [id, pw];
+    order.slice(0, -1).forEach((inp, i) => inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); order[i + 1].focus(); } }));
+    const form = el('form', { class: 'auth-card', novalidate: true, onsubmit: async e => {
+        e.preventDefault();
+        if (S.busy) return;
+        showMsg('');
+        const eid = id.value.trim();
+        if (!/^\d{7}$/.test(eid)) { showMsg('사번은 숫자 7자리입니다.'); id.focus(); return; }
+        if (signup) {
+            if (!name.value.trim()) { showMsg('이름을 입력해주세요.'); name.focus(); return; }
+            if (!team.value.trim()) { showMsg('소속팀을 입력해주세요.'); team.focus(); return; }
+            if (pw.value.length < PW_MIN) { showMsg('비밀번호는 ' + PW_MIN + '자 이상으로 해주세요.'); pw.focus(); return; }
+            if (pw.value !== pw2.value) { showMsg('비밀번호가 서로 다릅니다.'); pw2.focus(); return; }
+        } else if (!pw.value) { showMsg('비밀번호를 입력해주세요.'); pw.focus(); return; }
+        S.busy = true; submit.disabled = true; submit.textContent = signup ? '요청 중...' : '확인 중...';
+        try {
             if (signup) {
-                if (!name.value.trim()) { err.textContent = '이름을 입력해주세요.'; return; }
-                if (pw.value.length < 6) { err.textContent = '비밀번호는 6자 이상으로 해주세요.'; return; }
-                if (pw.value !== pw2.value) { err.textContent = '비밀번호가 서로 다릅니다.'; return; }
-                await api('signup', { employeeId: eid, name: name.value.trim(), passwordHash: await hashPw(pw.value, eid) });
-                toast('가입 요청을 보냈습니다. 책임자의 승인 후 로그인할 수 있습니다.');
-                renderAuth('login');
-            } else {
-                const j = await api('login', { employeeId: eid, passwordHash: await hashPw(pw.value, eid) });
-                S.session = { employeeId: eid, token: j.token };
-                localStorage.setItem(SESSION_KEY, JSON.stringify(S.session));
-                S.user = j.user;
-                await boot();
+                const j = await api('signup', { employeeId: eid, name: name.value.trim(), team: team.value.trim(), passwordHash: await hashPw(pw.value, eid) });
+                S.busy = false;
+                renderAuth('login', { employeeId: eid, info: (j.reapplied ? '다시 ' : '') + '가입 요청을 보냈습니다. 책임자가 승인하면 로그인할 수 있습니다.' });
+                return;
             }
-        }).catch(() => {});
-        // guarded가 오류를 토스트로 처리하므로 화면 오류칸은 입력 검증용
+            const j = await api('login', { employeeId: eid, passwordHash: await hashPw(pw.value, eid) });
+            S.session = { employeeId: eid, token: j.token };
+            localStorage.setItem(SESSION_KEY, JSON.stringify(S.session));
+            S.user = j.user;
+            S.busy = false;
+            await boot();
+        } catch (err) {
+            showMsg(err.message);
+        } finally {
+            S.busy = false; submit.disabled = false; submit.textContent = label;
+        }
     } },
         el('h1', null, '위험물 보관소 입출고 이력관리'),
-        field('사번', id), signup && field('이름', name), field('비밀번호', pw), signup && field('비밀번호 확인', pw2),
-        err, submit,
-        el('button', { class: 'btn soft', type: 'button', onclick: () => renderAuth(signup ? 'login' : 'signup') }, signup ? '로그인으로 돌아가기' : '처음이신가요? 가입 요청'),
+        el('p', { class: 'auth-desc' }, signup ? '가입을 요청하면 책임자가 확인 후 승인합니다.' : '사번과 비밀번호를 입력해주세요. 계정이 없으면 아래에서 가입을 요청하세요.'),
+        field('사번', id), signup && field('이름', name), signup && field('소속팀', team),
+        passwordField('비밀번호', pw), signup && passwordField('비밀번호 확인', pw2),
+        msg, submit,
+        el('button', { class: 'btn soft', type: 'button', onclick: () => renderAuth(signup ? 'login' : 'signup', { employeeId: id.value }) }, signup ? '로그인으로 돌아가기' : '처음이신가요? 가입 요청'),
+        !signup && el('button', { class: 'link-btn', type: 'button', onclick: () => showMsg('비밀번호를 잊으셨다면 책임자에게 초기화를 요청하세요.\n책임자가 정한 임시 비밀번호로 로그인한 뒤 [내 정보]에서 새 비밀번호로 바꿔주세요.', 'info') }, '비밀번호를 잊으셨나요?'),
         el('button', { class: 'btn ghost', type: 'button', onclick: () => { S.publicLoaded = false; renderPublic(); } }, '로그인 없이 현황 보기')
     );
     document.getElementById('app').replaceChildren(el('div', { class: 'auth-wrap' }, form));
-    id.focus();
+    (id.value ? (signup ? name : pw) : id).focus();
 }
 
 // ===== 기본 틀 =====
@@ -217,10 +255,10 @@ function openMyMenu() {
     const newPw = el('input', { class: 'input', type: 'password', autocomplete: 'new-password' });
     openDialog('내 정보', [
         el('div', { class: 'secondary' }, S.user.employeeId + ' · ' + S.user.name + ' · ' + ROLE_LABEL[S.user.role]),
-        field('현재 비밀번호', oldPw), field('새 비밀번호 (6자 이상)', newPw)
+        field('현재 비밀번호', oldPw), field('새 비밀번호 (' + PW_MIN + '자 이상)', newPw)
     ], close => {
         const save = el('button', { class: 'btn primary', type: 'button', onclick: () => guarded(save, async () => {
-            if (newPw.value.length < 6) throw new Error('새 비밀번호는 6자 이상으로 해주세요.');
+            if (newPw.value.length < PW_MIN) throw new Error('새 비밀번호는 ' + PW_MIN + '자 이상으로 해주세요.');
             await api('changePassword', { oldPasswordHash: await hashPw(oldPw.value, S.user.employeeId), newPasswordHash: await hashPw(newPw.value, S.user.employeeId) });
             toast('비밀번호를 바꿨습니다.'); close();
         }) }, '비밀번호 변경');
@@ -420,27 +458,39 @@ async function tabUsers(panel) {
     panel.append(box);
     try {
         const j = await api('adminUsers');
-        const order = { pending: 0, active: 1, disabled: 2 };
-        const users = j.users.slice().sort((a, b) => order[a.status] - order[b.status]);
+        const order = { pending: 0, active: 1, disabled: 2, rejected: 3 };
+        const users = j.users.slice().sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9));
+        const badge = st => 'badge ' + (st === 'pending' ? 'warn' : st === 'disabled' || st === 'rejected' ? 'danger' : '');
         box.replaceChildren(el('h2', null, '사용자'), el('div', { class: 'list' }, users.map(u => el('div', { class: 'list-item' },
-            el('div', { class: 'grow' }, el('div', null, u.name, ' ', el('span', { class: 'badge ' + (u.status === 'pending' ? 'warn' : u.status === 'disabled' ? 'danger' : '') }, STATUS_LABEL[u.status] || u.status)),
-                el('div', { class: 'muted num' }, u.employeeId + ' · ' + ROLE_LABEL[u.role] + ' · 가입 ' + u.joinedAt)),
-            u.employeeId !== S.user.employeeId && el('button', { class: 'btn sm' + (u.status === 'pending' ? ' primary' : ''), type: 'button', onclick: () => openUserDialog(u) }, u.status === 'pending' ? '승인' : '관리')))));
+            el('div', { class: 'grow' }, el('div', null, u.name, ' ', el('span', { class: badge(u.status) }, STATUS_LABEL[u.status] || u.status)),
+                el('div', { class: 'muted num' }, u.employeeId + ' · ' + (u.team || '소속 미입력') + ' · ' + (ROLE_LABEL[u.role] || u.role) + ' · 가입 ' + u.joinedAt),
+                u.status === 'rejected' && u.rejectReason && el('div', { class: 'secondary' }, '거절 사유: ' + u.rejectReason)),
+            // 거절된 사람은 다시 가입 요청하면 '승인 대기'로 돌아오므로 여기서는 버튼을 두지 않는다
+            u.employeeId !== S.user.employeeId && u.status !== 'rejected' && el('button', { class: 'btn sm' + (u.status === 'pending' ? ' primary' : ''), type: 'button', onclick: () => openUserDialog(u) }, u.status === 'pending' ? '승인·거절' : '관리')))));
     } catch (e) { box.replaceChildren(el('div', { class: 'empty' }, e.message)); }
 }
 function openUserDialog(u) {
     const role = el('select', { class: 'input' }, Object.entries(ROLE_LABEL).map(([k, l]) => el('option', { value: k, selected: k === (u.status === 'pending' ? 'viewer' : u.role) }, l)));
     const call = (btn, body, msg, close) => guarded(btn, async () => { await api('adminUserSet', Object.assign({ targetId: u.employeeId }, body)); close(); toast(msg); render(); });
-    openDialog(u.name + ' (' + u.employeeId + ')', [field('권한', role)], close => {
+    const info = el('div', { class: 'muted' }, '소속: ' + (u.team || '미입력') + ' · 가입 ' + u.joinedAt);
+    openDialog(u.name + ' (' + u.employeeId + ')', [info, field('권한', role)], close => {
         if (u.status === 'pending') {
             const ok = el('button', { class: 'btn primary', type: 'button', onclick: () => call(ok, { op: 'approve', role: role.value }, '승인했습니다.', close) }, '승인');
-            return el('div', { class: 'dialog-actions' }, el('button', { class: 'btn', type: 'button', onclick: close }, '닫기'), ok);
+            const reason = el('textarea', { class: 'input', maxlength: '200', placeholder: '예: 사번이 확인되지 않습니다. 소속을 정확히 적어 다시 요청해주세요.' });
+            const no = el('button', { class: 'btn danger', type: 'button', onclick: () => guarded(no, async () => {
+                if (!reason.value.trim()) { reason.focus(); throw new Error('거절 사유를 입력해주세요.'); }
+                await api('adminUserSet', { targetId: u.employeeId, op: 'reject', reason: reason.value.trim() });
+                close(); toast('가입 요청을 거절했습니다.'); render();
+            }) }, '거절');
+            return el('div', { class: 'stack' },
+                el('div', { class: 'dialog-actions' }, el('button', { class: 'btn', type: 'button', onclick: close }, '닫기'), ok),
+                field('거절 사유 (본인이 로그인하면 보입니다)', reason), no);
         }
-        const tmp = el('input', { class: 'input', type: 'password', placeholder: '임시 비밀번호 (6자 이상)', autocomplete: 'new-password' });
+        const tmp = el('input', { class: 'input', type: 'password', placeholder: '임시 비밀번호 (' + PW_MIN + '자 이상)', autocomplete: 'new-password' });
         const saveRole = el('button', { class: 'btn primary', type: 'button', onclick: () => call(saveRole, { op: 'setRole', role: role.value }, '권한을 바꿨습니다.', close) }, '권한 저장');
         const toggle = el('button', { class: 'btn ' + (u.status === 'active' ? 'danger' : ''), type: 'button', onclick: () => call(toggle, { op: u.status === 'active' ? 'disable' : 'enable' }, '변경했습니다.', close) }, u.status === 'active' ? '사용 중지' : '사용 재개');
         const reset = el('button', { class: 'btn', type: 'button', onclick: () => guarded(reset, async () => {
-            if (tmp.value.length < 6) throw new Error('임시 비밀번호는 6자 이상으로 해주세요.');
+            if (tmp.value.length < PW_MIN) throw new Error('임시 비밀번호는 ' + PW_MIN + '자 이상으로 해주세요.');
             await api('adminUserSet', { targetId: u.employeeId, op: 'resetPassword', newPasswordHash: await hashPw(tmp.value, u.employeeId) });
             close(); toast('임시 비밀번호로 초기화했습니다. 본인에게 전달 후 변경하도록 안내하세요.');
         }) }, '비밀번호 초기화');
