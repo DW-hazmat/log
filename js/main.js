@@ -54,8 +54,10 @@ async function api(action, payload) {
     return json;
 }
 function applySnapshot(j) {
-    S.groups = j.groups || []; S.items = j.items || [];
-    S.totalMultiple = j.totalMultiple || 0; S.maxMultiple = j.maxMultiple || 49.88;
+    // load는 그대로, 변경 요청(move·itemAdd 등)은 { snapshot: {...} } 안에 담겨 온다
+    const s = j.snapshot || j;
+    S.groups = s.groups || []; S.items = s.items || [];
+    S.totalMultiple = s.totalMultiple || 0; S.maxMultiple = s.maxMultiple || 49.88;
     if (j.user) S.user = j.user;
 }
 
@@ -92,6 +94,20 @@ function applyTheme(dark) { document.documentElement.classList.toggle('dark-mode
     applyTheme(t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches);
 })();
 
+// ===== 화면 크기 (앱 안 확대). 기기별로 localStorage hz_zoom에 저장, 없거나 이상한 값이면 보통(1) =====
+const ZOOM_LEVELS = [['0.9', '작게'], ['1', '보통'], ['1.15', '크게'], ['1.3', '아주 크게']];
+function currentZoom() { const z = localStorage.getItem('hz_zoom'); return ZOOM_LEVELS.some(([v]) => v === z) ? z : '1'; }
+function applyZoom(z) { document.documentElement.style.setProperty('--zoom', z); localStorage.setItem('hz_zoom', z); }
+applyZoom(currentZoom());
+function openZoomDialog() {
+    const seg = el('div', { class: 'seg', role: 'group', 'aria-label': '화면 크기' });
+    const draw = () => seg.replaceChildren(...ZOOM_LEVELS.map(([v, l]) =>
+        el('button', { type: 'button', class: currentZoom() === v ? 'selected' : '', 'aria-pressed': currentZoom() === v ? 'true' : 'false', onclick: () => { applyZoom(v); draw(); } }, l)));
+    draw();
+    openDialog('화면 크기', [el('div', { class: 'secondary' }, '글자와 버튼 크기를 고릅니다. 이 기기에만 저장됩니다.'), seg], close =>
+        el('div', { class: 'dialog-actions one' }, el('button', { class: 'btn primary', type: 'button', onclick: close }, '확인')));
+}
+
 // ===== 로그인 / 가입 =====
 function renderAuth(mode) {
     const signup = mode === 'signup';
@@ -127,7 +143,8 @@ function renderAuth(mode) {
         el('h1', null, '위험물 보관소 입출고 이력관리'),
         field('사번', id), signup && field('이름', name), field('비밀번호', pw), signup && field('비밀번호 확인', pw2),
         err, submit,
-        el('button', { class: 'btn ghost', type: 'button', onclick: () => renderAuth(signup ? 'login' : 'signup') }, signup ? '로그인으로 돌아가기' : '처음이신가요? 가입 요청')
+        el('button', { class: 'btn ghost', type: 'button', onclick: () => renderAuth(signup ? 'login' : 'signup') }, signup ? '로그인으로 돌아가기' : '처음이신가요? 가입 요청'),
+        el('button', { class: 'btn ghost', type: 'button', onclick: openZoomDialog }, '화면 크기')
     );
     document.getElementById('app').replaceChildren(el('div', { class: 'auth-wrap' }, form));
     id.focus();
@@ -147,6 +164,7 @@ function render() {
             el('div', null, el('h1', null, '위험물 보관소'), el('div', { class: 'who' }, S.user.name + ' · ' + ROLE_LABEL[S.user.role])),
             el('div', { class: 'topbar-actions' },
                 el('button', { class: 'btn ghost', type: 'button', onclick: () => { applyTheme(!document.documentElement.classList.contains('dark-mode')); } }, '화면 모드'),
+                el('button', { class: 'btn ghost', type: 'button', onclick: openZoomDialog }, '화면 크기'),
                 el('button', { class: 'btn ghost', type: 'button', onclick: openMyMenu }, '내 정보'))),
         tabBar, panel));
 }
