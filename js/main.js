@@ -89,7 +89,13 @@ function field(label, input) { return el('div', { class: 'field' }, el('label', 
 // ===== 세션 / 테마 =====
 function loadSession() { try { const s = JSON.parse(localStorage.getItem(SESSION_KEY)); return s && s.employeeId && s.token ? s : null; } catch (e) { return null; } }
 function clearSession() { S.session = null; S.user = null; S.items = []; S.groups = []; S.publicLoaded = false; S.tab = 'status'; localStorage.removeItem(SESSION_KEY); }
-function applyTheme(dark) { document.documentElement.classList.toggle('dark-mode', dark); localStorage.setItem('hz_theme', dark ? 'dark' : 'light'); }
+// 버튼 글씨는 눌렀을 때 바뀔 모드를 보여준다
+const themeLabel = () => document.documentElement.classList.contains('dark-mode') ? '화이트 모드' : '다크 모드';
+function applyTheme(dark) {
+    document.documentElement.classList.toggle('dark-mode', dark); localStorage.setItem('hz_theme', dark ? 'dark' : 'light');
+    document.querySelectorAll('.theme-toggle').forEach(b => { b.textContent = themeLabel(); });
+}
+function themeButton() { return el('button', { class: 'btn ghost theme-toggle', type: 'button', onclick: () => applyTheme(!document.documentElement.classList.contains('dark-mode')) }, themeLabel()); }
 (function initTheme() {
     const t = localStorage.getItem('hz_theme');
     applyTheme(t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches);
@@ -204,7 +210,7 @@ function renderAuth(mode, opts) {
 }
 
 // ===== 기본 틀 =====
-// 로그인 전: 현황(그룹 합계·품목별 재고)만 보이고, 보기 설정(화면 모드·화면 설정)과 [로그인]만 누를 수 있다
+// 로그인 전: 현황(그룹 합계·품목별 재고)만 보인다. 다른 탭은 이름만 보이고 누르면 로그인 안내만 띄운다
 function renderPublic() {
     S.view = 'public';
     const panel = el('main', { class: 'panel' });
@@ -218,10 +224,12 @@ function renderPublic() {
         el('header', { class: 'topbar' },
             el('div', null, el('h1', null, '위험물 보관소'), el('div', { class: 'who' }, '로그인 전 · 현황만 볼 수 있습니다')),
             el('div', { class: 'topbar-actions' },
-                el('button', { class: 'btn ghost', type: 'button', onclick: () => { applyTheme(!document.documentElement.classList.contains('dark-mode')); } }, '화면 모드'),
+                themeButton(),
                 el('button', { class: 'btn ghost', type: 'button', onclick: openViewDialog }, '화면 설정'),
                 el('button', { class: 'btn sm primary', type: 'button', onclick: () => renderAuth('login') }, '로그인'))),
-        el('nav', { class: 'tabs', role: 'tablist' }, el('button', { class: 'tab active', role: 'tab', 'aria-selected': 'true' }, '현황')),
+        el('nav', { class: 'tabs', role: 'tablist' }, [['status', '현황'], ['move', '입출고'], ['audit', '기록'], ['items', '품목 관리']].map(([k, label]) =>
+            el('button', { class: 'tab' + (k === 'status' ? ' active' : ''), type: 'button', role: 'tab', 'aria-selected': k === 'status',
+                onclick: k === 'status' ? null : () => toast('로그인이 필요합니다.') }, label))),
         panel));
     if (!S.publicLoaded && !S.publicLoading) loadPublic();
 }
@@ -245,7 +253,7 @@ function render() {
         el('header', { class: 'topbar' },
             el('div', null, el('h1', null, '위험물 보관소'), el('div', { class: 'who' }, S.user.name + ' · ' + ROLE_LABEL[S.user.role])),
             el('div', { class: 'topbar-actions' },
-                el('button', { class: 'btn ghost', type: 'button', onclick: () => { applyTheme(!document.documentElement.classList.contains('dark-mode')); } }, '화면 모드'),
+                themeButton(),
                 el('button', { class: 'btn ghost', type: 'button', onclick: openViewDialog }, '화면 설정'),
                 el('button', { class: 'btn ghost', type: 'button', onclick: openMyMenu }, '내 정보'))),
         tabBar, panel));
