@@ -172,7 +172,11 @@ textarea.input { padding: var(--space-3); min-height: 80px; }
 .audit-meta { font-size: var(--text-xs); color: var(--color-text-tertiary); }
 .audit-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .arrow { color: var(--color-text-tertiary); }
-.status-items { margin-top: var(--space-3); border-top: 1px solid var(--color-border); }
+.group-row { padding: var(--space-3) 0; }
+.group-row-head { display: flex; align-items: center; gap: var(--space-2); min-height: var(--touch); /* 자세히 버튼이 없는 줄도 높이를 맞춘다 */ }
+.group-row-amount { color: var(--color-text); }
+.group-row .meter { margin-bottom: 0; }
+.status-items { margin-top: var(--space-3); padding: 0 var(--space-3); background: var(--color-surface-subtle); border: 1px solid var(--color-border); border-radius: var(--radius-md); }
 .qr-hint { font-size: var(--text-xs); color: var(--color-text-tertiary); }
 
 @media (min-width: 768px) { .app-shell { padding: 0 var(--space-6); } .panel { padding: var(--space-5); } }

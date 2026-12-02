@@ -12,7 +12,7 @@ const ACTION_LABEL = {
 };
 const SESSION_KEY = 'hz_session';
 
-const S = { session: null, user: null, groups: [], items: [], totalMultiple: 0, maxMultiple: 49.88, tab: 'status', auditItem: '', busy: false };
+const S = { session: null, user: null, groups: [], items: [], totalMultiple: 0, maxMultiple: 49.88, tab: 'status', auditItem: '', busy: false, openGroups: new Set() };
 
 // ===== 도구 =====
 // 화면에 넣는 모든 글자는 textContent로만 넣는다(innerHTML에 데이터를 넣지 않음 → XSS 방지)
@@ -240,23 +240,43 @@ function itemStockList(items) {
 function meterClass(p) { return p > 100 ? 'over' : p >= 90 ? 'warn' : ''; }
 function tabStatus(panel) {
     const pct = S.maxMultiple ? S.totalMultiple / S.maxMultiple * 100 : 0;
-    panel.append(el('section', { class: 'card full' },
+    const total = el('section', { class: 'card full' },
         el('div', { class: 'card-head' }, el('h2', null, '전체 지정배수'), el('span', { class: 'muted' }, '허가 상한 ' + S.maxMultiple + '배')),
         el('div', { class: 'big-number' }, S.totalMultiple.toFixed(2) + '배'),
         el('div', { class: 'meter ' + meterClass(pct) }, el('span')),
-        el('div', { class: 'secondary' }, '상한의 ' + pct.toFixed(1) + '% 사용')));
-    panel.querySelector('.meter > span').style.width = Math.min(100, pct) + '%';
-    S.groups.forEach(g => {
+        el('div', { class: 'secondary' }, '상한의 ' + pct.toFixed(1) + '% 사용'));
+    total.querySelector('.meter > span').style.width = Math.min(100, pct) + '%';
+    // 그룹별 허가 현황: 그룹마다 한 줄 요약, [자세히]를 누르면 그 아래에 품목별 재고가 펼쳐진다
+    const rows = S.groups.map(g => {
         const p = g.permitL ? g.stockL / g.permitL * 100 : 0;
-        const card = el('section', { class: 'card' },
-            el('div', { class: 'card-head' }, el('h2', null, g.name), el('span', { class: 'muted' }, g.kind)),
-            el('div', { class: 'row wrap' }, el('span', { class: 'big-number' }, fmt(g.stockL) + 'L'), el('span', { class: 'muted' }, '/ 허가 ' + fmt(g.permitL) + 'L')),
+        const items = S.items.filter(i => i.active && i.group === g.name);
+        const detail = itemStockList(items);
+        const row = el('div', { class: 'group-row' },
+            el('div', { class: 'group-row-head' },
+                el('div', { class: 'grow' }, el('span', { class: 'strong' }, g.name), ' ', el('span', { class: 'muted' }, g.kind)),
+                detail && el('button', { class: 'btn sm', type: 'button', 'aria-expanded': 'false', onclick: e => {
+                    const open = detail.hidden;
+                    detail.hidden = !open;
+                    e.currentTarget.textContent = open ? '접기' : '자세히 (' + items.length + ')';
+                    e.currentTarget.setAttribute('aria-expanded', String(open));
+                    if (open) S.openGroups.add(g.name); else S.openGroups.delete(g.name);
+                } }, '자세히 (' + items.length + ')')),
+            el('div', { class: 'num secondary' }, el('span', { class: 'strong group-row-amount' }, fmt(g.stockL) + ' / ' + fmt(g.permitL) + 'L'), ' · ' + p.toFixed(1) + '% · 지정배수 ' + g.multiple.toFixed(2) + ' / ' + g.permitMultiple.toFixed(2) + '배'),
             el('div', { class: 'meter ' + meterClass(p) }, el('span')),
-            el('div', { class: 'secondary' }, p.toFixed(1) + '% · 지정배수 ' + g.multiple.toFixed(2) + ' / ' + g.permitMultiple.toFixed(2) + '배'),
-            itemStockList(S.items.filter(i => i.active && i.group === g.name)));
-        card.querySelector('.meter > span').style.width = Math.min(100, p) + '%';
-        panel.append(card);
+            detail);
+        row.querySelector('.meter > span').style.width = Math.min(100, p) + '%';
+        // 입출고 뒤 다시 그려도 펼쳐 둔 그룹은 그대로 펼쳐 둔다
+        if (detail) {
+            const btn = row.querySelector('.group-row-head .btn');
+            const open = S.openGroups.has(g.name);
+            detail.hidden = !open;
+            btn.textContent = open ? '접기' : '자세히 (' + items.length + ')';
+            btn.setAttribute('aria-expanded', String(open));
+        }
+        return row;
     });
+    panel.append(total, el('section', { class: 'card full' }, el('h2', null, '그룹별 허가 현황'),
+        rows.length ? el('div', { class: 'list' }, rows) : el('div', { class: 'empty' }, '등록된 그룹이 없습니다.')));
 }
 
 // ===== 입출고 (모바일 핵심 화면) =====
